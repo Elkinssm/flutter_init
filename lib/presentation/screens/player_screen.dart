@@ -125,6 +125,7 @@ class _PlayerScreenState extends ConsumerState<_PlayerScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              ListTile(leading: const Icon(Icons.calendar_month), title: const Text('Planificación semanal'), onTap: () => context.push('/weekly_planning')),
               if (!profileComplete)
                 _ProfileIncompleteBanner(
                   onCompleteProfile: () => context.push('/new_player_screen'),

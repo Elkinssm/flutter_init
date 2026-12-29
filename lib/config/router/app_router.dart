@@ -1,3 +1,4 @@
+import 'package:coach_app/presentation/screens/weekly_planning_screen.dart';
 import 'package:coach_app/presentation/helpers/globals.dart';
 import 'package:coach_app/presentation/helpers/loading_observer.dart';
 import 'package:coach_app/presentation/screens/screens.dart';
@@ -68,6 +69,7 @@ final appRouter = GoRouter(
     // El player solo puede acceder a sus pantallas específicas
     final playerAllowedRoutes = [
       '/player_screen',
+      '/weekly_planning',
       '/assistance_screen',
       '/history_screen',
       '/performance_screen',
@@ -84,6 +86,7 @@ final appRouter = GoRouter(
     return null;
   },
   routes: [
+    GoRoute(path: '/weekly_planning', builder: (context, state) => const WeeklyPlanningScreen()),
     GoRoute(
       path: '/loading_screen',
       name: LoadingScreen.name,

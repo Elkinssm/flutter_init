@@ -112,6 +112,7 @@ class _CoachView extends ConsumerWidget {
               onPressed: () => ref.invalidate(coachDashboardProvider),
               child: const Text('Reintentar'),
             ),
+            TextButton(onPressed: () => context.push('/weekly_planning'), child: const Text('Planificación semanal')),
           ],
         ),
       );
@@ -175,6 +176,7 @@ class _CoachView extends ConsumerWidget {
                 children: [
                   const SizedBox(height: 16),
 
+                  ListTile(leading: const Icon(Icons.calendar_month), title: const Text('Planificación semanal'), onTap: () => context.push('/weekly_planning')),
                   // ── Saludo + foto del coach ──
                   _CoachGreeting(coachName: coachName ?? 'Jerome Bell'),
                   const SizedBox(height: 16),
