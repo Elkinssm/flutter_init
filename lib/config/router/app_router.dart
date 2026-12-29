@@ -71,6 +71,7 @@ final appRouter = GoRouter(
       '/assistance_screen',
       '/history_screen',
       '/performance_screen',
+      '/physical_metrics_screen',
       '/category_screen',
       '/selected_category_screen',
       '/new_player_screen', // Completar perfil de jugador
@@ -141,6 +142,13 @@ final appRouter = GoRouter(
       pageBuilder:
           (context, state) =>
               CustomTransition.slideLeft(const PerformanceScreen()),
+    ),
+    GoRoute(
+      path: '/physical_metrics_screen',
+      name: PhysicalMetricsScreen.name,
+      pageBuilder:
+          (context, state) =>
+              CustomTransition.slideLeft(const PhysicalMetricsScreen()),
     ),
     GoRoute(
       path: '/coach_screen',

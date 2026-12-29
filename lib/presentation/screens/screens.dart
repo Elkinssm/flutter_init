@@ -13,6 +13,7 @@ export 'package:coach_app/presentation/screens/new_player_screen.dart';
 export 'package:coach_app/presentation/screens/create_team_screen.dart';
 export 'package:coach_app/presentation/screens/new_match_screen.dart';
 export 'package:coach_app/presentation/screens/performance_screen.dart';
+export 'package:coach_app/presentation/screens/physical_metrics_screen.dart';
 export 'package:coach_app/presentation/screens/player_screen.dart';
 export 'package:coach_app/presentation/screens/player_status_screen.dart';
 export 'package:coach_app/presentation/screens/register_screen.dart';

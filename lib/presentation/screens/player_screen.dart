@@ -77,35 +77,22 @@ class _PlayerScreenState extends ConsumerState<_PlayerScreen> {
     }
   }
 
-  void _requireCompleteProfile({
-    required bool profileComplete,
-    required VoidCallback onAllowed,
-  }) {
-    if (profileComplete) {
-      onAllowed();
-      return;
-    }
-    if (!context.mounted) return;
-    CustomModal.showProfileIncomplete(
-      context: context,
-      onCompleteProfile: () => context.push('/new_player_screen'),
-      onSkip: () {},
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final profileComplete = ref.watch(currentUserProfileCompleteProvider);
     final displayName = ref.watch(currentUserDisplayNameProvider).trim();
     final miPerfilData = ref.watch(miPerfilProvider).valueOrNull;
     final dashboardAsync = ref.watch(jugadorDashboardProvider);
-    final partidosAsync = ref.watch(jugadorPartidosProvider);
+    final partidosAsync = ref.watch(jugadorPartidosPasadosProvider);
     final dashboardValue = dashboardAsync.valueOrNull;
     final jugadorMap = _dashboardJugador(dashboardValue);
     String? jugadorName;
     if (jugadorMap != null) {
       jugadorName =
-          (jugadorMap['nombre'] ?? jugadorMap['nombre_completo'])?.toString();
+          (jugadorMap['nombre_completo'] ??
+                  _joinNameParts(jugadorMap) ??
+                  jugadorMap['nombre'])
+              ?.toString();
     }
     final dashboardData = dashboardValue;
     final resolvedName =
@@ -123,30 +110,18 @@ class _PlayerScreenState extends ConsumerState<_PlayerScreen> {
       'numero',
       'numero_camiseta',
     ]);
-    final posicion = _extractText(jugadorMap, const [
-      'posicion',
-      'posicion_nombre',
-      'posicion_codigo',
-    ]);
-    final categoria =
-        profileComplete
-            ? (_dashboardCategoria(dashboardData) ?? '--')
-            : 'Completa perfil';
-    final equipo =
-        profileComplete
-            ? (_dashboardEquipo(dashboardData) ?? '--')
-            : 'Completa perfil';
+    final categoria = _dashboardCategoria(dashboardData);
+    final equipo = _dashboardEquipo(dashboardData);
+    final asistencia = _dashboardAttendancePercent(dashboardData);
     final latestResults =
         profileComplete
             ? _extractLatestResults(partidosAsync.valueOrNull).take(3).toList()
             : const <_PlayerResult>[];
 
-    final asistencia = _dashboardAttendancePercent(dashboardData);
-
     return Stack(
       children: [
         SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 112),
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 112),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -165,27 +140,22 @@ class _PlayerScreenState extends ConsumerState<_PlayerScreen> {
                 name: resolvedName,
                 photoUrl: photoUrl,
                 dorsal: dorsal,
-                position: posicion,
+                category: categoria,
+                team: equipo,
               ),
 
-              const SizedBox(height: 22),
-              _PlayerFactsStrip(
-                categoria: categoria,
-                equipo: equipo,
-                asistencia: asistencia,
-                onCategoryTap:
-                    () => _requireCompleteProfile(
-                      profileComplete: profileComplete,
-                      onAllowed: () => context.push('/category_screen'),
-                    ),
-                onAttendanceTap:
-                    () => _requireCompleteProfile(
-                      profileComplete: profileComplete,
-                      onAllowed: () => context.push('/history_screen'),
-                    ),
+              const SizedBox(height: 30),
+              const _SectionTitle('Rendimiento'),
+              const SizedBox(height: 14),
+              _PerformanceCard(
+                attendance: asistencia,
+                isLoading: dashboardAsync.isLoading,
+                onTap: () => context.push('/assistance_screen'),
               ),
+              const SizedBox(height: 14),
+              const _PhysicalMetricsCard(),
 
-              const SizedBox(height: 34),
+              const SizedBox(height: 30),
               const _SectionTitle('Próximo encuentro'),
               const SizedBox(height: 14),
               _NextMatchCard(
@@ -194,7 +164,7 @@ class _PlayerScreenState extends ConsumerState<_PlayerScreen> {
               ),
 
               if (latestResults.isNotEmpty) ...[
-                const SizedBox(height: 34),
+                const SizedBox(height: 30),
                 _LatestResultsSection(results: latestResults),
               ],
             ],
@@ -338,21 +308,38 @@ String? _extractText(Map<String, dynamic>? source, List<String> keys) {
   return null;
 }
 
+String? _joinNameParts(Map<String, dynamic> source) {
+  final nombre = source['nombre']?.toString().trim() ?? '';
+  final apellido = source['apellido']?.toString().trim() ?? '';
+  final fullName = [
+    nombre,
+    apellido,
+  ].where((part) => part.isNotEmpty).join(' ');
+  return fullName.isEmpty ? null : fullName;
+}
+
 String? _dashboardCategoria(Map<String, dynamic>? d) {
   if (d == null) return null;
   final rawEq = d['equipo_actual'] ?? d['equipo'];
-  if (rawEq is! Map) return null;
-  final eq = Map<String, dynamic>.from(rawEq);
-  return (eq['categoria'] ?? eq['categoria_nombre'] ?? eq['nombre_categoria'])
-      ?.toString();
+  if (rawEq is Map) {
+    final eq = Map<String, dynamic>.from(rawEq);
+    return _extractText(eq, const [
+      'categoria',
+      'categoria_nombre',
+      'nombre_categoria',
+    ]);
+  }
+  return _extractText(d, const ['categoria', 'categoria_nombre']);
 }
 
 String? _dashboardEquipo(Map<String, dynamic>? d) {
   if (d == null) return null;
   final rawEq = d['equipo_actual'] ?? d['equipo'];
-  if (rawEq is! Map) return null;
-  final eq = Map<String, dynamic>.from(rawEq);
-  return (eq['nombre'] ?? eq['equipo'] ?? eq['nombre_equipo'])?.toString();
+  if (rawEq is Map) {
+    final eq = Map<String, dynamic>.from(rawEq);
+    return _extractText(eq, const ['nombre', 'equipo', 'nombre_equipo']);
+  }
+  return _extractText(d, const ['equipo', 'equipo_nombre']);
 }
 
 int? _dashboardAttendancePercent(Map<String, dynamic>? d) {
@@ -366,42 +353,76 @@ int? _dashboardAttendancePercent(Map<String, dynamic>? d) {
         map['porcentaje_asistencia'] ??
         map['asistencia_porcentaje'];
     if (raw is num) return raw.round();
-    return int.tryParse(raw?.toString() ?? '');
+    return int.tryParse(raw?.toString().replaceAll('%', '').trim() ?? '');
   }
   final raw = d['porcentaje_asistencia'] ?? d['asistencia_porcentaje'];
   if (raw is num) return raw.round();
-  return int.tryParse(raw?.toString() ?? '');
+  return int.tryParse(raw?.toString().replaceAll('%', '').trim() ?? '');
 }
 
-Map<String, String?> _dashboardNextMatch(Map<String, dynamic>? d) {
-  if (d == null) {
-    return {'evento': null, 'fecha': null, 'hora': null, 'lugar': null};
-  }
+_NextMatchData _nextMatchData(Map<String, dynamic>? d) {
+  if (d == null) return const _NextMatchData();
   final raw =
       d['proximo_encuentro'] ??
       d['proximo_partido'] ??
       d['proximo_entrenamiento'];
-  if (raw is! Map) {
-    return {'evento': null, 'fecha': null, 'hora': null, 'lugar': null};
-  }
+  if (raw is! Map) return const _NextMatchData();
   final m = Map<String, dynamic>.from(raw);
-  return {
-    'evento':
-        (m['evento'] ?? m['titulo'] ?? m['nombre'] ?? m['competencia'])
-            ?.toString(),
-    'fecha': m['fecha']?.toString(),
-    'hora': (m['hora'] ?? m['hora_inicio'])?.toString(),
-    'lugar': (m['lugar'] ?? m['cancha'] ?? m['estadio'])?.toString(),
-  };
+  final equipo =
+      d['equipo_actual'] is Map
+          ? Map<String, dynamic>.from(d['equipo_actual'] as Map)
+          : d['equipo'] is Map
+          ? Map<String, dynamic>.from(d['equipo'] as Map)
+          : const <String, dynamic>{};
+  final local = m['equipo_local'];
+  final visitante = m['equipo_visitante'];
+  final localMap = local is Map ? Map<String, dynamic>.from(local) : null;
+  final visitanteMap =
+      visitante is Map ? Map<String, dynamic>.from(visitante) : null;
+  final esLocal = m['es_local'];
+  final condicion =
+      _extractText(m, const ['condicion', 'localia', 'tipo_localia']) ??
+      (esLocal is bool ? (esLocal ? 'Local' : 'Visitante') : null);
+  final equipoPropio =
+      _extractText(equipo, const ['nombre', 'equipo', 'nombre_equipo']) ??
+      _extractText(m, const ['equipo_propio', 'equipo_nombre']);
+  final rival =
+      _extractText(m, const [
+        'rival',
+        'rival_nombre',
+        'equipo_rival',
+        'oponente',
+      ]) ??
+      _extractText(esLocal == true ? visitanteMap : localMap, const [
+        'nombre',
+        'equipo',
+        'nombre_equipo',
+      ]);
+
+  return _NextMatchData(
+    evento: _extractText(m, const [
+      'evento',
+      'titulo',
+      'nombre',
+      'competencia',
+    ]),
+    fecha: _extractText(m, const ['fecha']),
+    hora: _extractText(m, const ['hora', 'hora_inicio']),
+    lugar: _extractText(m, const ['lugar', 'cancha', 'estadio']),
+    equipoPropio: equipoPropio,
+    rival: rival,
+    condicion: condicion,
+  );
 }
 
 List<_PlayerResult> _extractLatestResults(Map<String, dynamic>? data) {
   if (data == null) return const [];
-  final source =
-      data['partidos'] ??
-      data['items'] ??
-      data['resultados'] ??
-      data['ultimos_resultados'];
+  final source = _firstNonEmptyList(data, const [
+    'items',
+    'partidos',
+    'resultados',
+    'ultimos_resultados',
+  ]);
   if (source is! List) return const [];
 
   final results = <_PlayerResult>[];
@@ -428,19 +449,31 @@ List<_PlayerResult> _extractLatestResults(Map<String, dynamic>? data) {
       'goles_propio',
       'goles_favor',
       'marcador_propio',
+      'propio',
     ]);
     final golesRival = _extractInt(row, const [
       'goles_rival',
       'goles_contra',
       'marcador_rival',
+      'rival',
     ]);
+    final marcador =
+        row['marcador'] is Map
+            ? Map<String, dynamic>.from(row['marcador'] as Map)
+            : null;
+    final golesPropioFinal =
+        golesPropio ??
+        _extractInt(marcador, const ['propio', 'favor', 'equipo_propio']);
+    final golesRivalFinal =
+        golesRival ??
+        _extractInt(marcador, const ['rival', 'contra', 'equipo_rival']);
 
     results.add(
       _PlayerResult(
         result: estado,
         score:
-            golesPropio != null && golesRival != null
-                ? '$golesPropio-$golesRival'
+            golesPropioFinal != null && golesRivalFinal != null
+                ? '$golesPropioFinal-$golesRivalFinal'
                 : null,
       ),
     );
@@ -448,7 +481,23 @@ List<_PlayerResult> _extractLatestResults(Map<String, dynamic>? data) {
   return results;
 }
 
-int? _extractInt(Map<String, dynamic> source, List<String> keys) {
+List<dynamic>? _firstNonEmptyList(
+  Map<String, dynamic> data,
+  List<String> keys,
+) {
+  List<dynamic>? fallback;
+  for (final key in keys) {
+    final value = data[key];
+    if (value is List) {
+      if (value.isNotEmpty) return value;
+      fallback ??= value;
+    }
+  }
+  return fallback;
+}
+
+int? _extractInt(Map<String, dynamic>? source, List<String> keys) {
+  if (source == null) return null;
   for (final key in keys) {
     final value = source[key];
     if (value is num) return value.toInt();
@@ -505,9 +554,9 @@ class _SectionTitle extends StatelessWidget {
       text.toUpperCase(),
       style: GoogleFonts.beVietnamPro(
         color: const Color(0xFF34495E),
-        fontSize: 28,
+        fontSize: 21,
         fontWeight: FontWeight.w900,
-        letterSpacing: -0.8,
+        letterSpacing: -0.3,
         height: 1,
       ),
     );
@@ -519,13 +568,15 @@ class _PlayerProfileCard extends StatelessWidget {
   final String name;
   final String? photoUrl;
   final String? dorsal;
-  final String? position;
+  final String? category;
+  final String? team;
 
   const _PlayerProfileCard({
     required this.name,
     this.photoUrl,
     this.dorsal,
-    this.position,
+    this.category,
+    this.team,
   });
 
   @override
@@ -538,8 +589,8 @@ class _PlayerProfileCard extends StatelessWidget {
             clipBehavior: Clip.none,
             children: [
               Container(
-                width: 130,
-                height: 130,
+                width: 118,
+                height: 118,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   border: Border.all(color: Colors.white, width: 5),
@@ -564,11 +615,11 @@ class _PlayerProfileCard extends StatelessWidget {
               ),
               if ((dorsal ?? '').isNotEmpty)
                 Positioned(
-                  right: 0,
-                  bottom: 8,
+                  right: -2,
+                  bottom: 2,
                   child: Container(
-                    width: 46,
-                    height: 46,
+                    width: 42,
+                    height: 42,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: const Color.fromRGBO(19, 124, 8, 1),
@@ -588,7 +639,7 @@ class _PlayerProfileCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.beVietnamPro(
                         color: Colors.white,
-                        fontSize: 19,
+                        fontSize: 17,
                         fontWeight: FontWeight.w900,
                         height: 1,
                       ),
@@ -597,49 +648,33 @@ class _PlayerProfileCard extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 26),
+          const SizedBox(height: 18),
           Text(
             name,
             style: GoogleFonts.beVietnamPro(
-              fontSize: 34,
+              fontSize: 26,
               fontWeight: FontWeight.w900,
               color: const Color(0xFF9F1F0A),
-              letterSpacing: -1,
+              letterSpacing: -0.6,
               height: 1.05,
             ),
             textAlign: TextAlign.center,
           ),
-          if ((position ?? '').isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color.fromRGBO(139, 230, 112, 1),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: Color.fromRGBO(79, 166, 38, 1),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    position!,
-                    style: GoogleFonts.inter(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w900,
-                      color: Color.fromRGBO(27, 100, 18, 1),
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
-              ),
+          if ((team ?? '').isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _PlayerInfoPill(
+              text: team!,
+              background: const Color.fromRGBO(217, 73, 41, 0.13),
+              foreground: const Color(0xFF9F1F0A),
+            ),
+          ],
+          if ((category ?? '').isNotEmpty) ...[
+            const SizedBox(height: 6),
+            _PlayerInfoPill(
+              text: 'Cat. $category',
+              background: const Color.fromRGBO(139, 230, 112, 1),
+              foreground: const Color.fromRGBO(27, 100, 18, 1),
+              showDot: true,
             ),
           ],
         ],
@@ -665,6 +700,241 @@ class _PlayerProfileCard extends StatelessWidget {
           fontSize: 34,
           fontWeight: FontWeight.w800,
           color: const Color(0xFF22423A),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlayerInfoPill extends StatelessWidget {
+  const _PlayerInfoPill({
+    required this.text,
+    required this.background,
+    required this.foreground,
+    this.showDot = false,
+  });
+
+  final String text;
+  final Color background;
+  final Color foreground;
+  final bool showDot;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 240),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showDot) ...[
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: foreground,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: Text(
+              text.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.inter(
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                color: foreground,
+                letterSpacing: 0.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PerformanceCard extends StatelessWidget {
+  const _PerformanceCard({
+    required this.attendance,
+    required this.isLoading,
+    required this.onTap,
+  });
+
+  final int? attendance;
+  final bool isLoading;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = attendance?.clamp(0, 100);
+    final label = value == null ? '--' : '$value%';
+
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(22),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: const Border(
+              left: BorderSide(color: Color.fromRGBO(79, 166, 38, 1), width: 4),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.08),
+                blurRadius: 14,
+                offset: const Offset(0, 7),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: const BoxDecoration(
+                  color: Color.fromRGBO(139, 230, 112, 0.5),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.calendar_month_outlined,
+                  color: Color.fromRGBO(79, 166, 38, 1),
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'ASISTENCIA TOTAL',
+                      style: GoogleFonts.inter(
+                        color: const Color(0xFF34495E),
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    if (isLoading)
+                      const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    else
+                      Text(
+                        label,
+                        style: GoogleFonts.beVietnamPro(
+                          color: const Color(0xFF0B1926),
+                          fontSize: 27,
+                          fontWeight: FontWeight.w900,
+                          height: 1,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: Color(0xFF9CA3AF),
+                size: 24,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PhysicalMetricsCard extends StatelessWidget {
+  const _PhysicalMetricsCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        onTap: () => context.push('/physical_metrics_screen'),
+        borderRadius: BorderRadius.circular(22),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: const Border(
+              left: BorderSide(color: Color(0xFFD94929), width: 4),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.08),
+                blurRadius: 14,
+                offset: const Offset(0, 7),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: const BoxDecoration(
+                  color: Color.fromRGBO(217, 73, 41, 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.monitor_heart_outlined,
+                  color: Color(0xFFD94929),
+                  size: 25,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'MÉTRICAS FÍSICAS',
+                      style: GoogleFonts.inter(
+                        color: const Color(0xFF34495E),
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Ver evolución',
+                      style: GoogleFonts.beVietnamPro(
+                        color: const Color(0xFF0B1926),
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        height: 1,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: Color(0xFF9CA3AF),
+                size: 24,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -719,127 +989,6 @@ String? _normalizeImageUrl(String? raw) {
   return '${Environment.baseUrl}/$v';
 }
 
-class _PlayerFactsStrip extends StatelessWidget {
-  const _PlayerFactsStrip({
-    required this.categoria,
-    required this.equipo,
-    required this.asistencia,
-    required this.onCategoryTap,
-    required this.onAttendanceTap,
-  });
-
-  final String categoria;
-  final String equipo;
-  final int? asistencia;
-  final VoidCallback onCategoryTap;
-  final VoidCallback onAttendanceTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: _FactChip(
-            icon: Icons.category_rounded,
-            label: 'Categoría',
-            value: categoria,
-            onTap: onCategoryTap,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _FactChip(
-            icon: Icons.shield_outlined,
-            label: 'Equipo',
-            value: equipo,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _FactChip(
-            icon: Icons.fact_check_rounded,
-            label: 'Asistencia',
-            value: asistencia == null ? '--' : '$asistencia%',
-            onTap: onAttendanceTap,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _FactChip extends StatelessWidget {
-  const _FactChip({
-    required this.icon,
-    required this.label,
-    required this.value,
-    this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white.withValues(alpha: 0.86),
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 84),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color.fromRGBO(235, 228, 214, 1)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.05),
-                blurRadius: 10,
-                offset: const Offset(0, 5),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: const Color(0xFFD94929), size: 20),
-              const SizedBox(height: 8),
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: GoogleFonts.beVietnamPro(
-                  color: const Color(0xFF0B1926),
-                  fontSize: 17,
-                  fontWeight: FontWeight.w900,
-                  height: 1,
-                ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: GoogleFonts.inter(
-                  color: const Color(0xFF6B7280),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _LatestResultsSection extends StatelessWidget {
   const _LatestResultsSection({required this.results});
 
@@ -853,10 +1002,10 @@ class _LatestResultsSection extends StatelessWidget {
         Text(
           'Últimos resultados',
           style: GoogleFonts.beVietnamPro(
-            color: const Color(0xFF0B1926),
-            fontSize: 24,
+            color: const Color(0xFF34495E),
+            fontSize: 21,
             fontWeight: FontWeight.w900,
-            letterSpacing: -0.4,
+            letterSpacing: -0.3,
           ),
         ),
         const SizedBox(height: 14),
@@ -881,17 +1030,17 @@ class _ResultCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 13),
       decoration: BoxDecoration(
         color: result.color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: result.color.withValues(alpha: 0.28)),
       ),
       child: Column(
         children: [
           Container(
-            width: 44,
-            height: 44,
+            width: 38,
+            height: 38,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: result.color,
@@ -901,7 +1050,7 @@ class _ResultCard extends StatelessWidget {
               result.letter,
               style: GoogleFonts.beVietnamPro(
                 color: Colors.white,
-                fontSize: 22,
+                fontSize: 18,
                 fontWeight: FontWeight.w900,
               ),
             ),
@@ -914,7 +1063,7 @@ class _ResultCard extends StatelessWidget {
             textAlign: TextAlign.center,
             style: GoogleFonts.inter(
               color: result.color,
-              fontSize: 12,
+              fontSize: 10,
               fontWeight: FontWeight.w900,
               letterSpacing: 0.4,
             ),
@@ -927,7 +1076,7 @@ class _ResultCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: GoogleFonts.beVietnamPro(
                 color: result.color,
-                fontSize: 24,
+                fontSize: 22,
                 fontWeight: FontWeight.w900,
                 height: 1,
               ),
@@ -939,6 +1088,36 @@ class _ResultCard extends StatelessWidget {
   }
 }
 
+class _NextMatchData {
+  const _NextMatchData({
+    this.evento,
+    this.fecha,
+    this.hora,
+    this.lugar,
+    this.equipoPropio,
+    this.rival,
+    this.condicion,
+  });
+
+  final String? evento;
+  final String? fecha;
+  final String? hora;
+  final String? lugar;
+  final String? equipoPropio;
+  final String? rival;
+  final String? condicion;
+
+  bool get hasData => [
+    evento,
+    fecha,
+    hora,
+    lugar,
+    equipoPropio,
+    rival,
+    condicion,
+  ].any((value) => (value ?? '').trim().isNotEmpty);
+}
+
 /// Tarjeta de Próximo Encuentro.
 class _NextMatchCard extends StatelessWidget {
   const _NextMatchCard({this.isPreview = false, this.dashboardData});
@@ -948,179 +1127,265 @@ class _NextMatchCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final next = _dashboardNextMatch(dashboardData);
-    final evento = next['evento'];
-    final fecha = next['fecha'];
-    final hora = next['hora'];
-    final lugar = next['lugar'];
-    final hasMatchData = [
-      evento,
-      fecha,
-      hora,
-      lugar,
-    ].any((value) => (value ?? '').trim().isNotEmpty);
+    final match = _nextMatchData(dashboardData);
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(26),
+        border: const Border(
+          left: BorderSide(color: Color(0xFF9F1F0A), width: 5),
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.06),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Próximo Encuentro',
-                style: GoogleFonts.inter(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF0B1926),
-                ),
-              ),
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFD94929).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(
-                  Icons.sports_soccer_rounded,
-                  color: Color(0xFFD94929),
-                  size: 20,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (!hasMatchData)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: const Color.fromRGBO(249, 248, 247, 1),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                isPreview
-                    ? 'Completa tu perfil para ver tu próximo encuentro.'
-                    : 'No hay próximos encuentros disponibles.',
-                style: GoogleFonts.inter(
-                  color: const Color(0xFF6B7280),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  height: 1.3,
-                ),
-              ),
-            )
-          else ...[
-            if ((evento ?? '').trim().isNotEmpty)
-              _buildInfoRow(
-                icon: Icons.emoji_events_rounded,
-                iconColor: const Color(0xFFD94929),
-                label: 'EVENTO',
-                value: evento!,
-              ),
-            if ((evento ?? '').trim().isNotEmpty)
-              Divider(color: Colors.grey.shade100, height: 24),
-            Row(
-              children: [
-                if ((fecha ?? '').trim().isNotEmpty)
-                  Expanded(
-                    child: _buildInfoRow(
-                      icon: Icons.calendar_month_rounded,
-                      iconColor: const Color(0xFFD94929),
-                      label: 'FECHA',
-                      value: fecha!,
-                    ),
-                  ),
-                if ((fecha ?? '').trim().isNotEmpty &&
-                    (hora ?? '').trim().isNotEmpty)
-                  const SizedBox(width: 10),
-                if ((hora ?? '').trim().isNotEmpty)
-                  Expanded(
-                    child: _buildInfoRow(
-                      icon: Icons.access_time_rounded,
-                      iconColor: const Color(0xFF0B1926),
-                      label: 'HORA',
-                      value: hora!,
-                    ),
-                  ),
-              ],
-            ),
-            if ((lugar ?? '').trim().isNotEmpty) ...[
-              Divider(color: Colors.grey.shade100, height: 24),
-              _buildInfoRow(
-                icon: Icons.location_on_rounded,
-                iconColor: const Color(0xFFD94929),
-                label: 'UBICACIÓN',
-                value: lugar!,
-              ),
-            ],
-          ],
-        ],
-      ),
+      child:
+          match.hasData
+              ? _MatchContent(match: match)
+              : _EmptyMatch(isPreview: isPreview),
     );
   }
+}
 
-  Widget _buildInfoRow({
-    required IconData icon,
-    required Color iconColor,
-    required String label,
-    required String value,
-  }) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
+class _MatchContent extends StatelessWidget {
+  const _MatchContent({required this.match});
+
+  final _NextMatchData match;
+
+  @override
+  Widget build(BuildContext context) {
+    final localName = _displayOrFallback(match.equipoPropio, 'Mi equipo');
+    final rivalName = _displayOrFallback(match.rival, match.evento ?? 'Rival');
+
+    return Column(
       children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: iconColor.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(icon, color: iconColor, size: 18),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: _TeamBadge(
+                name: localName,
+                icon: Icons.shield_outlined,
+                color: const Color(0xFF9F1F0A),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Column(
+                children: [
+                  Text(
+                    'VS',
+                    style: GoogleFonts.beVietnamPro(
+                      color: const Color.fromRGBO(166, 143, 133, 0.7),
+                      fontSize: 30,
+                      fontWeight: FontWeight.w900,
+                      height: 1,
+                    ),
+                  ),
+                  if ((match.condicion ?? '').trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFB72810),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        match.condicion!.toUpperCase(),
+                        style: GoogleFonts.inter(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Expanded(
+              child: _TeamBadge(
+                name: rivalName,
+                icon: Icons.star_border_rounded,
+                color: const Color(0xFF34495E),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        const SizedBox(height: 24),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          decoration: BoxDecoration(
+            color: const Color.fromRGBO(245, 239, 229, 1),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color.fromRGBO(226, 216, 201, 1)),
+          ),
+          child: Row(
             children: [
-              Text(
-                label,
-                style: GoogleFonts.inter(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w500,
-                  color: const Color(0xFF9CA3AF),
-                  letterSpacing: 0.5,
+              if ((match.fecha ?? '').trim().isNotEmpty ||
+                  (match.hora ?? '').trim().isNotEmpty)
+                Expanded(
+                  child: _MatchInfo(
+                    icon: Icons.calendar_month_outlined,
+                    title: match.fecha ?? '',
+                    subtitle: match.hora ?? '',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 1),
-              Text(
-                value,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFF0B1926),
+              if (((match.fecha ?? '').trim().isNotEmpty ||
+                      (match.hora ?? '').trim().isNotEmpty) &&
+                  (match.lugar ?? '').trim().isNotEmpty)
+                const SizedBox(width: 12),
+              if ((match.lugar ?? '').trim().isNotEmpty)
+                Expanded(
+                  child: _MatchInfo(
+                    icon: Icons.location_on_outlined,
+                    title: match.lugar!,
+                    subtitle: '',
+                  ),
                 ),
-              ),
             ],
           ),
         ),
       ],
     );
   }
+}
+
+class _TeamBadge extends StatelessWidget {
+  const _TeamBadge({
+    required this.name,
+    required this.icon,
+    required this.color,
+  });
+
+  final String name;
+  final IconData icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Container(
+          width: 70,
+          height: 70,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.11),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, color: color, size: 34),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          name.toUpperCase(),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: GoogleFonts.inter(
+            color: const Color(0xFF111827),
+            fontSize: 12,
+            fontWeight: FontWeight.w900,
+            height: 1.1,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MatchInfo extends StatelessWidget {
+  const _MatchInfo({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, color: const Color(0xFF9F1F0A), size: 25),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (title.trim().isNotEmpty)
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    color: const Color(0xFF111827),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                    height: 1.1,
+                  ),
+                ),
+              if (subtitle.trim().isNotEmpty)
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    color: const Color(0xFF9F1F0A),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EmptyMatch extends StatelessWidget {
+  const _EmptyMatch({required this.isPreview});
+
+  final bool isPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color.fromRGBO(249, 248, 247, 1),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Text(
+        isPreview
+            ? 'Completa tu perfil para ver tu próximo encuentro.'
+            : 'No hay próximos encuentros disponibles.',
+        style: GoogleFonts.inter(
+          color: const Color(0xFF6B7280),
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          height: 1.3,
+        ),
+      ),
+    );
+  }
+}
+
+String _displayOrFallback(String? value, String fallback) {
+  final text = (value ?? '').trim();
+  return text.isEmpty ? fallback : text;
 }
