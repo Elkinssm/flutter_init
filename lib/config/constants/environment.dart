@@ -1,6 +1,6 @@
 class Environment {
   // Control explícito y simple por bandera.
-  static const bool isProd = true; // true=prod, false=dev/local
+  static const bool isProd = false; // true=prod, false=dev/local
 
   // Backend real (debe ser true en prod).
   static const bool useBackend = true;
@@ -17,8 +17,8 @@ class Environment {
   static bool get enableTlsPinning =>
       isProd && enforceTlsPinning && tlsPinsSha256.isNotEmpty;
 
-  static const String localHost = '10.0.2.2';
-  static const int localPort = 8000;
+  static const String localHost = '127.0.0.1';
+  static const int localPort = 5098;
 
   static const String prodHost = 'coachapp-uy5w.onrender.com';
   static const int prodPort = 443;
